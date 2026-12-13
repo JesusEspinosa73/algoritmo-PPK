@@ -1,8 +1,8 @@
 package ppk.planificador;
 
 import java.util.ArrayList;
-
 import java.util.List;
+import java.util.function.IntPredicate;
 import ppk.modelo.mazo;
 import ppk.modelo.mano;
 import ppk.modelo.proceso.Estado;
@@ -39,6 +39,11 @@ public class PPK {
     private final int[] pideES;      // duracion de la E/S pendiente (0 = no pide)
     private final int[] finES;       // tick en que termina su E/S (-1 = no esta bloqueado)
 
+    // Seguridad: pregunta si el proceso p tiene permiso de usar el CPU.
+    // Por defecto todos pueden; el Kernel lo cambia para consultar la matriz de acceso.
+    private IntPredicate tienePermiso = p -> true;
+    private final boolean[] denegado;   // procesos sacados por no tener permiso
+
     // Valores por defecto: 5 sillas, K = 5, cartas de 2 a 8, semilla 42
     public PPK(int n, int[] rafaga, int[] llegada) {
         this(n, rafaga, llegada, 5, 5, new mazo(42, 2, 8));
@@ -58,6 +63,7 @@ public class PPK {
         this.pideES = new int[n];
         this.finES = new int[n];
         for (int i = 0; i < n; i++) finES[i] = -1;
+        this.denegado = new boolean[n];
         this.sillas = sillas;
         this.k = k;
         this.mazo = mazo;
@@ -76,6 +82,11 @@ public class PPK {
         pideES[p] = duracion;
     }
 
+    // El Kernel define como se revisan los permisos (por ejemplo, con la matriz de acceso)
+    public synchronized void setVerificador(IntPredicate verificador) {
+        this.tienePermiso = verificador;
+    }
+
     // Corre la simulacion completa (la usa la ventana de algoritmos y Comparar)
     public synchronized void ejecutar() {
         while (jugarMano()) { }
@@ -90,8 +101,13 @@ public class PPK {
         admitir(sala, tiempo);
 
         // 2. Se sientan en la mesa mientras haya sillas libres
+        // Revision 1 de permisos: sin permiso no ocupa silla
         while (mesa.size() < sillas && !sala.isEmpty()) {
             int p = sala.remove(0);
+            if (!tienePermiso.test(p)) {
+                denegar(p);
+                continue;
+            }
             perdidas[p] = 0;
             mesa.add(p);
         }
@@ -109,6 +125,16 @@ public class PPK {
         int c = mazo.sacar();
         cartaActual = c;
         int g = elegirGanador(mesa, c);
+
+        // Revision 2 de permisos: justo antes de ejecutar (por si se lo quitaron mientras esperaba).
+        // Si ya no tiene permiso, sale del juego y gana el siguiente del ranking en esta misma mano.
+        while (!tienePermiso.test(g)) {
+            mesa.remove(Integer.valueOf(g));
+            denegar(g);
+            if (mesa.isEmpty()) return true;   // nadie mas en la mesa: se juega otra mano
+            g = elegirGanador(mesa, c);
+        }
+
         boolean allIn = perdidas[g] >= k;
         String jugada = allIn ? "ALL-IN" : mano.NOMBRES[mano.clase(fichas[g], c)];
 
@@ -203,6 +229,15 @@ public class PPK {
         return min;
     }
 
+    // Un proceso sin permiso pasa a Terminado con el motivo "acceso denegado"
+    private void denegar(int p) {
+        estado[p] = Estado.TERMINADO;
+        denegado[p] = true;
+        fin[p] = tiempo;
+        terminados++;
+        bitacora.add(nombre(p) + ": acceso denegado, pasa a Terminado en t=" + tiempo);
+    }
+
     // Bloqueado -> Listo: los que ya terminaron su E/S vuelven al final de la sala
     private void liberarBloqueados() {
         for (int i = 0; i < n; i++) {
@@ -232,4 +267,5 @@ public class PPK {
     public synchronized int[] getHebras() { return hebras.clone(); }
     public synchronized int getHebraActual() { return hebraActual; }
     public synchronized int[] getFinES() { return finES.clone(); }
+    public synchronized boolean[] getDenegados() { return denegado.clone(); }
 }
