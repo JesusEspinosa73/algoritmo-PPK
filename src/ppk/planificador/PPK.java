@@ -1,40 +1,43 @@
 package ppk.planificador;
 
+import java.util.ArrayList;
 
+import java.util.List;
+import ppk.modelo.mazo;
+import ppk.modelo.mano;
+import ppk.modelo.proceso.Estado;
 
-    import ppk.modelo.mazo;
-
-    import ppk.modelo.mano;
-    import ppk.modelo.proceso.Estado;
-
-    import java.util.ArrayList;
-    import java.util.List;
-
-// (PPK)
-// - Los procesos esperan en la SALA y compiten sentados en la MESA (máximo 'sillas').
+// Planificacion por Poker (PPK)
+// - Los procesos esperan en la SALA y compiten sentados en la MESA (maximo 'sillas').
 // - En cada mano el crupier saca una carta = quantum.
 // - Gana el proceso cuyas fichas (tiempo que le falta) mejor encajan en la carta.
-// - Anti-inanición: quien pierde K manos seguidas gana la siguiente (all-in).
+// - Anti-inanicion: quien pierde K manos seguidas gana la siguiente (all-in).
 public class PPK {
 
-    private final int sillas, k, n;
+    private final int sillas, k;
     private final mazo mazo;
 
+    private final int n;
     private final int[] llegada, fichas, perdidas, fin;
-
     private final Estado[] estado;
-
     private final List<int[]> gantt = new ArrayList<>();
-
     private final List<String> bitacora = new ArrayList<>();
 
     // Estado de la partida (atributos para poder jugar mano por mano)
-    // esperan silla
-    private final List<Integer> sala = new ArrayList<>();
-    private final List<Integer> mesa = new ArrayList<>();
+    private final List<Integer> sala = new ArrayList<>();   // esperan silla (FIFO)
+    private final List<Integer> mesa = new ArrayList<>();   // compiten en esta mano
     private int tiempo = 0, terminados = 0, numMano = 0;
-    private int cartaActual = 0;
-    private int enEjecucion = -1;
+    private int cartaActual = 0;     // ultima carta repartida
+    private int enEjecucion = -1;    // ultimo proceso que gano (-1 = CPU ociosa)
+
+    // Hebras: cada proceso tiene 1 o mas hebras que se turnan los ticks de su carta
+    private final int[] hebras;      // cuantas hebras tiene cada proceso
+    private final int[] turnoHebra;  // a que hebra le toca el siguiente tick
+    private int hebraActual = -1;    // ultima hebra que corrio
+
+    // E/S: un proceso marcado pide E/S al terminar su siguiente turno
+    private final int[] pideES;      // duracion de la E/S pendiente (0 = no pide)
+    private final int[] finES;       // tick en que termina su E/S (-1 = no esta bloqueado)
 
     // Valores por defecto: 5 sillas, K = 5, cartas de 2 a 8, semilla 42
     public PPK(int n, int[] rafaga, int[] llegada) {
@@ -49,9 +52,28 @@ public class PPK {
         this.fin = new int[n];
         this.estado = new Estado[n];
         for (int i = 0; i < n; i++) estado[i] = Estado.NUEVO;
+        this.hebras = new int[n];
+        this.turnoHebra = new int[n];
+        for (int i = 0; i < n; i++) hebras[i] = 1;   // por defecto, 1 hebra
+        this.pideES = new int[n];
+        this.finES = new int[n];
+        for (int i = 0; i < n; i++) finES[i] = -1;
         this.sillas = sillas;
         this.k = k;
         this.mazo = mazo;
+    }
+
+    // Cambia cuantas hebras tiene un proceso (antes de empezar a jugar)
+    public synchronized void setHebras(int p, int cantidad) {
+        if (cantidad < 1) throw new IllegalArgumentException("Un proceso necesita al menos 1 hebra");
+        hebras[p] = cantidad;
+    }
+
+    // Marca que el proceso p pedira E/S al terminar su siguiente turno (boton "Simular E/S")
+    public synchronized void bloquear(int p, int duracion) {
+        if (duracion < 1) throw new IllegalArgumentException("La E/S debe durar al menos 1 tick");
+        if (estado[p] == Estado.TERMINADO) return;   // ya no necesita E/S
+        pideES[p] = duracion;
     }
 
     // Corre la simulacion completa (la usa la ventana de algoritmos y Comparar)
@@ -63,7 +85,8 @@ public class PPK {
     public synchronized boolean jugarMano() {
         if (terminados == n) return false;
 
-        // 1. Los que ya llegaron pasan a la sala (Nuevo -> Listo)
+        // 1. Los que ya llegaron o terminaron su E/S pasan a la sala (-> Listo)
+        liberarBloqueados();
         admitir(sala, tiempo);
 
         // 2. Se sientan en la mesa mientras haya sillas libres
@@ -93,6 +116,7 @@ public class PPK {
         estado[g] = Estado.EJECUCION;
         enEjecucion = g;
         int usados = Math.min(c, fichas[g]);
+        String quienes = turnarHebras(g, usados);
         gantt.add(new int[]{g, tiempo, tiempo + usados});
         tiempo += usados;
         fichas[g] -= usados;
@@ -101,68 +125,94 @@ public class PPK {
         // 6. El ganador se levanta y los demas suman una mano perdida
         mesa.remove(Integer.valueOf(g));
         for (int p : mesa) perdidas[p]++;
-        admitir(sala, tiempo);   // los que llegaron mientras corria van antes que el
+        liberarBloqueados();     // los que terminaron su E/S mientras corria
+        admitir(sala, tiempo);   // y los que llegaron mientras corria van antes que el
 
+        String resultado;
         if (fichas[g] == 0) {
-            estado[g] = Estado.TERMINADO;
+            estado[g] = Estado.TERMINADO;      // Ejecucion -> Terminado
             fin[g] = tiempo;
             terminados++;
+            pideES[g] = 0;
+            resultado = ", termina";
+        } else if (pideES[g] > 0) {
+            estado[g] = Estado.BLOQUEADO;      // Ejecucion -> Bloqueado (pidio E/S)
+            finES[g] = tiempo + pideES[g];
+            pideES[g] = 0;
+            resultado = ", le faltan " + fichas[g] + ", pide E/S hasta t=" + finES[g];
         } else {
-            estado[g] = Estado.LISTO;
-            sala.add(g);         // vuelve al final de la sala
+            estado[g] = Estado.LISTO;          // Ejecucion -> Listo
+            sala.add(g);                       // vuelve al final de la sala
+            resultado = ", le faltan " + fichas[g];
         }
 
         bitacora.add("Mano " + numMano + ": carta " + c + ", gana " + nombre(g)
                 + " (" + jugada + "), corre de " + (tiempo - usados) + " a " + tiempo
-                + (fichas[g] == 0 ? ", termina" : ", le faltan " + fichas[g]));
+                + (hebras[g] > 1 ? " con hebras " + quienes : "")
+                + resultado);
         return true;
     }
 
-
-    // Anti-inanición primero; si nadie llegó a K manos perdidas, gana la mejor mano
-    private int elegirGanador(List<Integer> mesa, int c)
-    {
+    // Anti-inanicion primero; si nadie llego a K manos perdidas, gana la mejor mano
+    private int elegirGanador(List<Integer> mesa, int c) {
         int forzado = -1;
-        for (int p : mesa)
-        {
+        for (int p : mesa) {
             if (perdidas[p] >= k && (forzado == -1 || perdidas[p] > perdidas[forzado])) forzado = p;
         }
         if (forzado != -1) return forzado;
 
         int mejor = mesa.get(0);
-
-        for (int p : mesa)
-        {
+        for (int p : mesa) {
             if (mano.esMejor(p, mejor, fichas, perdidas, c)) mejor = p;
         }
         return mejor;
     }
 
+    // Las hebras del proceso g se turnan 1 tick cada una. Regresa el orden, por ejemplo "1,2,3,1"
+    private String turnarHebras(int g, int ticks) {
+        StringBuilder orden = new StringBuilder();
+        for (int t = 0; t < ticks; t++) {
+            hebraActual = turnoHebra[g];
+            if (orden.length() > 0) orden.append(",");
+            orden.append(hebraActual + 1);
+            turnoHebra[g] = (turnoHebra[g] + 1) % hebras[g];
+        }
+        return orden.toString();
+    }
+
     // Nuevo -> Listo, en orden de llegada
-    private void admitir(List<Integer> sala, int tiempo)
-    {
+    private void admitir(List<Integer> sala, int tiempo) {
         List<Integer> nuevos = new ArrayList<>();
-        for (int i = 0; i < n; i++)
-        {
+        for (int i = 0; i < n; i++) {
             if (estado[i] == Estado.NUEVO && llegada[i] <= tiempo) nuevos.add(i);
         }
         nuevos.sort((a, b) -> llegada[a] - llegada[b]);
-        for (int p : nuevos)
-        {
+        for (int p : nuevos) {
             estado[p] = Estado.LISTO;
             sala.add(p);
         }
     }
 
-    // Tiempo de llegada más próximo entre los que aún no llegan
+    // Siguiente momento en que alguien estara listo: una llegada o el fin de una E/S
     private int siguienteLlegada() {
         int min = Integer.MAX_VALUE;
         for (int i = 0; i < n; i++) {
             if (estado[i] == Estado.NUEVO) min = Math.min(min, llegada[i]);
+            if (estado[i] == Estado.BLOQUEADO) min = Math.min(min, finES[i]);
         }
         return min;
     }
 
+    // Bloqueado -> Listo: los que ya terminaron su E/S vuelven al final de la sala
+    private void liberarBloqueados() {
+        for (int i = 0; i < n; i++) {
+            if (estado[i] == Estado.BLOQUEADO && finES[i] <= tiempo) {
+                estado[i] = Estado.LISTO;
+                finES[i] = -1;
+                sala.add(i);
+            }
+        }
+    }
 
     private String nombre(int p) { return String.valueOf((char) ('A' + p)); }
 
@@ -179,6 +229,7 @@ public class PPK {
     public synchronized int getEnEjecucion() { return enEjecucion; }
     public synchronized int getTiempo() { return tiempo; }
     public synchronized boolean termino() { return terminados == n; }
-
-
+    public synchronized int[] getHebras() { return hebras.clone(); }
+    public synchronized int getHebraActual() { return hebraActual; }
+    public synchronized int[] getFinES() { return finES.clone(); }
 }
