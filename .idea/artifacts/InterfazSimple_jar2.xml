@@ -1,0 +1,9 @@
+<component name="ArtifactManager">
+  <artifact type="jar" name="InterfazSimple:jar2">
+    <output-path>$PROJECT_DIR$/out/artifacts/InterfazSimple_jar2</output-path>
+    <root id="archive" name="InterfazSimple.jar">
+      <element id="module-output" name="InterfazSimple" />
+      <element id="module-output" name="logo" />
+    </root>
+  </artifact>
+</component>
