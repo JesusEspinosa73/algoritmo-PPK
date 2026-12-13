@@ -28,6 +28,14 @@ public class PPK {
 
     private final List<String> bitacora = new ArrayList<>();
 
+    // Estado de la partida (atributos para poder jugar mano por mano)
+    // esperan silla
+    private final List<Integer> sala = new ArrayList<>();
+    private final List<Integer> mesa = new ArrayList<>();
+    private int tiempo = 0, terminados = 0, numMano = 0;
+    private int cartaActual = 0;
+    private int enEjecucion = -1;
+
     // Valores por defecto: 5 sillas, K = 5, cartas de 2 a 8, semilla 42
     public PPK(int n, int[] rafaga, int[] llegada) {
         this(n, rafaga, llegada, 5, 5, new mazo(42, 2, 8));
@@ -46,62 +54,68 @@ public class PPK {
         this.mazo = mazo;
     }
 
+    // Corre la simulacion completa (la usa la ventana de algoritmos y Comparar)
     public synchronized void ejecutar() {
-        List<Integer> sala = new ArrayList<>();
-        List<Integer> mesa = new ArrayList<>();
-        int tiempo = 0, terminados = 0, numMano = 0;
+        while (jugarMano()) { }
+    }
 
-        while (terminados < n) {
-            // 1. Los que ya llegaron pasan a la sala (Nuevo -> Listo)
-            admitir(sala, tiempo);
+    // Juega UNA sola mano. Devuelve false cuando ya terminaron todos los procesos.
+    public synchronized boolean jugarMano() {
+        if (terminados == n) return false;
 
-            // 2. Se sientan en la mesa mientras haya sillas libres
-            while (mesa.size() < sillas && !sala.isEmpty()) {
-                int p = sala.remove(0);
-                perdidas[p] = 0;
-                mesa.add(p);
-            }
+        // 1. Los que ya llegaron pasan a la sala (Nuevo -> Listo)
+        admitir(sala, tiempo);
 
-            // 3. Si no hay nadie, el CPU descansa hasta la siguiente llegada
-            if (mesa.isEmpty()) {
-                int siguiente = siguienteLlegada();
-                gantt.add(new int[]{-1, tiempo, siguiente});
-                tiempo = siguiente;
-                continue;
-            }
-
-            // 4. El crupier saca una carta y se elige al ganador
-            int c = mazo.sacar();
-            int g = elegirGanador(mesa, c);
-            boolean allIn = perdidas[g] >= k;
-            String jugada = allIn ? "ALL-IN" : mano.NOMBRES[mano.clase(fichas[g], c)];
-
-            // 5. El ganador corre hasta 'c' ticks (Listo -> Ejecución)
-            estado[g] = Estado.EJECUCION;
-            int usados = Math.min(c, fichas[g]);
-            gantt.add(new int[]{g, tiempo, tiempo + usados});
-            tiempo += usados;
-            fichas[g] -= usados;
-            numMano++;
-
-            // 6. El ganador se levanta y los demás suman una mano perdida
-            mesa.remove(Integer.valueOf(g));
-            for (int p : mesa) perdidas[p]++;
-            admitir(sala, tiempo);   // los que llegaron mientras corría van antes que él
-
-            if (fichas[g] == 0) {
-                estado[g] = Estado.TERMINADO;
-                fin[g] = tiempo;
-                terminados++;
-            } else {
-                estado[g] = Estado.LISTO;
-                sala.add(g);         // vuelve al final de la sala
-            }
-
-            bitacora.add("Mano " + numMano + ": carta " + c + ", gana " + nombre(g)
-                    + " (" + jugada + "), corre de " + (tiempo - usados) + " a " + tiempo
-                    + (fichas[g] == 0 ? ", termina" : ", le faltan " + fichas[g]));
+        // 2. Se sientan en la mesa mientras haya sillas libres
+        while (mesa.size() < sillas && !sala.isEmpty()) {
+            int p = sala.remove(0);
+            perdidas[p] = 0;
+            mesa.add(p);
         }
+
+        // 3. Si no hay nadie, el CPU descansa hasta la siguiente llegada
+        if (mesa.isEmpty()) {
+            int siguiente = siguienteLlegada();
+            gantt.add(new int[]{-1, tiempo, siguiente});
+            tiempo = siguiente;
+            enEjecucion = -1;
+            return true;
+        }
+
+        // 4. El crupier saca una carta y se elige al ganador
+        int c = mazo.sacar();
+        cartaActual = c;
+        int g = elegirGanador(mesa, c);
+        boolean allIn = perdidas[g] >= k;
+        String jugada = allIn ? "ALL-IN" : mano.NOMBRES[mano.clase(fichas[g], c)];
+
+        // 5. El ganador corre hasta 'c' ticks (Listo -> Ejecucion)
+        estado[g] = Estado.EJECUCION;
+        enEjecucion = g;
+        int usados = Math.min(c, fichas[g]);
+        gantt.add(new int[]{g, tiempo, tiempo + usados});
+        tiempo += usados;
+        fichas[g] -= usados;
+        numMano++;
+
+        // 6. El ganador se levanta y los demas suman una mano perdida
+        mesa.remove(Integer.valueOf(g));
+        for (int p : mesa) perdidas[p]++;
+        admitir(sala, tiempo);   // los que llegaron mientras corria van antes que el
+
+        if (fichas[g] == 0) {
+            estado[g] = Estado.TERMINADO;
+            fin[g] = tiempo;
+            terminados++;
+        } else {
+            estado[g] = Estado.LISTO;
+            sala.add(g);         // vuelve al final de la sala
+        }
+
+        bitacora.add("Mano " + numMano + ": carta " + c + ", gana " + nombre(g)
+                + " (" + jugada + "), corre de " + (tiempo - usados) + " a " + tiempo
+                + (fichas[g] == 0 ? ", termina" : ", le faltan " + fichas[g]));
+        return true;
     }
 
 
@@ -152,9 +166,19 @@ public class PPK {
 
     private String nombre(int p) { return String.valueOf((char) ('A' + p)); }
 
-    public List<int[]> getGantt() { return gantt; }
-    public int[] getFin() { return fin; }
-    public List<String> getBitacora() { return bitacora; }
+    // Getters: regresan COPIAS para que la ventana nunca vea una mano a medio jugar
+    public synchronized List<int[]> getGantt() { return new ArrayList<>(gantt); }
+    public synchronized int[] getFin() { return fin.clone(); }
+    public synchronized List<String> getBitacora() { return new ArrayList<>(bitacora); }
+    public synchronized List<Integer> getMesa() { return new ArrayList<>(mesa); }
+    public synchronized List<Integer> getSala() { return new ArrayList<>(sala); }
+    public synchronized int[] getFichas() { return fichas.clone(); }
+    public synchronized int[] getPerdidas() { return perdidas.clone(); }
+    public synchronized Estado[] getEstados() { return estado.clone(); }
+    public synchronized int getCartaActual() { return cartaActual; }
+    public synchronized int getEnEjecucion() { return enEjecucion; }
+    public synchronized int getTiempo() { return tiempo; }
+    public synchronized boolean termino() { return terminados == n; }
 
 
 }
