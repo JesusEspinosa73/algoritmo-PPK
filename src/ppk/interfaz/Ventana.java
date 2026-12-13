@@ -5,6 +5,7 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.util.List;
 
+import ppk.metricas.Metricas;
 import ppk.metricas.Promedios;
 import ppk.planificador.LogicaYGantt;
 
@@ -171,8 +172,16 @@ public class Ventana extends JFrame {
         promedios.add(lblPromRetorno);
         promedios.add(lblPromEspera);
 
+        // Abre el monitor de PPK en tiempo real con los datos de la tabla
+        JButton bMonitorPPK = new JButton("Monitor PPK en vivo");
+        bMonitorPPK.addActionListener(e -> {
+            if (!leerTablaParaComparar()) return;
+            new VentanaPPK(n, rafaga.clone(), llegada.clone()).setVisible(true);
+        });
+
         JPanel botonComparar = new JPanel(new FlowLayout(FlowLayout.LEFT));
         botonComparar.add(bComparar);
+        botonComparar.add(bMonitorPPK);
 
         JPanel abajoResultados = new JPanel(new BorderLayout());
         abajoResultados.add(promedios, BorderLayout.NORTH);
@@ -380,16 +389,21 @@ public class Ventana extends JFrame {
         double[] esp = new double[total];
         double[] ret = new double[total];
         int mejor = 0;
-        StringBuilder texto = new StringBuilder(String.format("%-28s %-10s %-10s%n", "Algoritmo", "Espera", "Retorno"));
+        StringBuilder texto = new StringBuilder(String.format("%-28s %-9s %-9s %-11s %-10s %-11s %-9s%n",
+                "Algoritmo", "Espera", "Retorno", "Turnaround", "Esp. max", "Throughput", "% ociosa"));
 
         for (int i = 0; i < total; i++) {
             LogicaYGantt simulador = new LogicaYGantt(n, quantum, rafaga, llegada, prioridad);
             simulador.ejecutar(i);
             Promedios calc = new Promedios(n, simulador.getFin(), llegada, rafaga);
+            // Metricas: turnaround (fin - llegada), espera maxima, throughput y % de CPU ociosa
+            Metricas met = new Metricas(simulador.getFin(), llegada, rafaga, simulador.getGantt());
 
             esp[i] = calc.promEspera();
             ret[i] = calc.promRetorno();
-            texto.append(String.format("%-28s %-10.2f %-10.2f%n", NOMBRES[i], esp[i], ret[i]));
+            texto.append(String.format("%-28s %-9.2f %-9.2f %-11.2f %-10d %-11.3f %-9.1f%n",
+                    NOMBRES[i], esp[i], ret[i], met.turnaroundPromedio(), met.esperaMaxima(),
+                    met.throughput(), met.porcentajeCpuOciosa()));
             if (esp[i] < esp[mejor] || (esp[i] == esp[mejor] && ret[i] < ret[mejor])) mejor = i;
         }
 
@@ -401,6 +415,7 @@ public class Ventana extends JFrame {
             }
         }
         texto.append("\nMas eficiente con los datos actuales: ").append(ganadores);
+        texto.append("\nRetorno = fin (como lo calcula el profesor). Turnaround = fin - llegada.");
 
         JTextArea area = new JTextArea(texto.toString());
         area.setFont(new Font("Monospaced", Font.PLAIN, 13));
