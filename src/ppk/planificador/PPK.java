@@ -2,11 +2,10 @@ package ppk.planificador;
 
 
 
-    import ppk.modelo.carta;
+    import ppk.modelo.mazo;
 
-import ppk.modelo.mano;
-
-import ppk.modelo.proceso.Estado;
+    import ppk.modelo.mano;
+    import ppk.modelo.proceso.Estado;
 
     import java.util.ArrayList;
     import java.util.List;
@@ -19,7 +18,7 @@ import ppk.modelo.proceso.Estado;
 public class PPK {
 
     private final int sillas, k, n;
-    private final carta mazo;
+    private final mazo mazo;
 
     private final int[] llegada, fichas, perdidas, fin;
 
@@ -31,10 +30,10 @@ public class PPK {
 
     // Valores por defecto: 5 sillas, K = 5, cartas de 2 a 8, semilla 42
     public PPK(int n, int[] rafaga, int[] llegada) {
-        this(n, rafaga, llegada, 5, 5, new carta(42, 2, 8));
+        this(n, rafaga, llegada, 5, 5, new mazo(42, 2, 8));
     }
 
-    public PPK(int n, int[] rafaga, int[] llegada, int sillas, int k, carta mazo) {
+    public PPK(int n, int[] rafaga, int[] llegada, int sillas, int k, mazo mazo) {
         this.n = n;
         this.llegada = llegada;
         this.fichas = rafaga.clone();

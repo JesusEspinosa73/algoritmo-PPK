@@ -1,7 +1,12 @@
+package ppk.interfaz;
+
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.util.List;
+
+import ppk.metricas.Promedios;
+import ppk.planificador.LogicaYGantt;
 
 public class Ventana extends JFrame {
 

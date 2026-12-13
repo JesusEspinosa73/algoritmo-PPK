@@ -1,3 +1,5 @@
+package ppk.planificador;
+
 import java.util.List;
 
 public class Algoritmos {

@@ -1,6 +1,8 @@
+package ppk.planificador;
+
 import java.util.ArrayList;
 import java.util.List;
-import ppk.planificador.PPK;
+
 public class LogicaYGantt {
 
     private int n, quantum;

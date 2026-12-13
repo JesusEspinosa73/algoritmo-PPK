@@ -1,3 +1,5 @@
+package ppk.metricas;
+
 public class Promedios {
     private int n;
     private int[] fin, llegada, rafaga;
