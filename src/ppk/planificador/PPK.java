@@ -1,5 +1,10 @@
 package ppk.planificador;
 
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Properties;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntPredicate;
@@ -44,9 +49,34 @@ public class PPK {
     private IntPredicate tienePermiso = p -> true;
     private final boolean[] denegado;   // procesos sacados por no tener permiso
 
-    // Valores por defecto: 5 sillas, K = 5, cartas de 2 a 8, semilla 42
+    // Valores de ppk.properties (si falta algo: 5 sillas, K = 3, cartas de 2 a 8, semilla 42)
     public PPK(int n, int[] rafaga, int[] llegada) {
-        this(n, rafaga, llegada, 5, 5, new mazo(42, 2, 8));
+        this(n, rafaga, llegada, config("sillas", 5), config("k", 3),
+                new mazo(config("semilla", 42), config("cartaMin", 2), config("cartaMax", 8)));
+    }
+
+    // Parametros de ppk.properties: primero junto al .jar, si no, el que va dentro del proyecto
+    private static final Properties CONFIG = cargarConfig();
+
+    private static Properties cargarConfig() {
+        Properties p = new Properties();
+        try (InputStream in = new FileInputStream("ppk.properties")) {
+            p.load(in);
+        } catch (IOException e) {
+            try (InputStream in = PPK.class.getResourceAsStream("/ppk.properties")) {
+                if (in != null) p.load(in);
+            } catch (IOException ignorada) { }
+        }
+        return p;
+    }
+
+    // Lee un parametro; si no esta o esta mal escrito usa el valor por defecto
+    public static int config(String clave, int porDefecto) {
+        try {
+            return Integer.parseInt(CONFIG.getProperty(clave, "" + porDefecto).trim());
+        } catch (NumberFormatException e) {
+            return porDefecto;
+        }
     }
 
     public PPK(int n, int[] rafaga, int[] llegada, int sillas, int k, mazo mazo) {
@@ -111,7 +141,7 @@ public class PPK {
             perdidas[p] = 0;
             mesa.add(p);
         }
-
+        if (terminados == n) return false;
         // 3. Si no hay nadie, el CPU descansa hasta la siguiente llegada
         if (mesa.isEmpty()) {
             int siguiente = siguienteLlegada();
