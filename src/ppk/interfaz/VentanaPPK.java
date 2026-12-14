@@ -97,11 +97,12 @@ public class VentanaPPK extends JFrame {
         @Override public boolean isCellEditable(int fila, int col) { return col >= 1; }
     };
     private final JTable tablaConfig = new JTable(modeloConfig);
-    private final JSpinner spSillas = new JSpinner(new SpinnerNumberModel(5, 1, 10, 1));
-    private final JSpinner spK = new JSpinner(new SpinnerNumberModel(5, 1, 20, 1));
-    private final JSpinner spSemilla = new JSpinner(new SpinnerNumberModel(42, 0, 999999, 1));
-    private final JSpinner spMin = new JSpinner(new SpinnerNumberModel(2, 1, 50, 1));
-    private final JSpinner spMax = new JSpinner(new SpinnerNumberModel(8, 1, 50, 1));
+    // Valores iniciales tomados de ppk.properties (los mismos que usa Comparar)
+    private final JSpinner spSillas = spinner(PPK.config("sillas", 5), 1, 10);
+    private final JSpinner spK = spinner(PPK.config("k", 3), 1, 20);
+    private final JSpinner spSemilla = spinner(PPK.config("semilla", 42), 0, 999999);
+    private final JSpinner spMin = spinner(PPK.config("cartaMin", 2), 1, 50);
+    private final JSpinner spMax = spinner(PPK.config("cartaMax", 8), 1, 50);
     private final JTextField txtCartasFijas = new JTextField(12);
 
     // ---------- Controles ----------
@@ -669,6 +670,11 @@ public class VentanaPPK extends JFrame {
             siguiente++;
             return c;
         }
+    }
+
+    /** Spinner con un valor inicial que, si viene fuera de rango en ppk.properties, se ajusta al límite. */
+    private static JSpinner spinner(int valor, int min, int max) {
+        return new JSpinner(new SpinnerNumberModel(Math.max(min, Math.min(max, valor)), min, max, 1));
     }
 
     private static DefaultTableModel tablaSoloLectura(String titulo) {
